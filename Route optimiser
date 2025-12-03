@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""
+Amazon / Just-Eat style route optimiser
+Rhys Prothero – 2024
+
+Free, no-key OSRM backend (https://router.project-osrm.org).
+Install:  pip install requests
+Usage:    python amazon_route_optimiser.py
+"""
+import itertools
+import requests
+import csv
+from typing import List, Tuple
+
+OSRM = "https://router.project-osrm.org/route/v1/driving"
+
+def osrm_distance(a: str, b: str) -> float:
+    """Return driving distance in km between two postcodes."""
+    url = f"{OSRM}/{a};{b}?overview=false"
+    r = requests.get(url, timeout=10)
+    r.raise_for_status()
+    return r.json()["routes"][0]["distance"] / 1000  # metres → km
+
+def build_distance_matrix(postcodes: List[str]) -> dict:
+    """Return dict (i,j) -> km."""
+    n = len(postcodes)
+    m = {}
+    for i in range(n):
+        for j in range(i + 1, n):
+            d = osrm_distance(postcodes[i], postcodes[j])
+            m[(i, j)] = d
+            m[(j, i)] = d
+    return m
+
+def total_km(order: Tuple[int, ...], matrix: dict) -> float:
+    """Sum of legs for a given visit order."""
+    return sum(matrix[(order[i], order[i + 1])] for i in range(len(order) - 1))
+
+def optimise(postcodes: List[str]) -> Tuple[List[str], float]:
+    """Brute-force TSP for small lists (n≤10)."""
+    n = len(postcodes)
+    matrix = build_distance_matrix(postcodes)
+    best_order = min(itertools.permutations(range(n)), key=lambda o: total_km(o, matrix))
+    best_km = total_km(best_order, matrix)
+    best_route = [postcodes[i] for i in best_order]
+    return best_route, best_km
+
+def main():
+    # Example data – replace or load from CSV
+    start = "NP20 5FW"          # Newport depot
+    drops = [
+        "CF10 1DD",   # Cardiff
+        "BS1 1DD",    # Bristol
+        "GL1 1DD",    # Gloucester
+        "SN1 1DD",    # Swindon
+        "BA1 1DD",    # Bath
+    ]
+    postcodes = [start, *drops]
+
+    print("Computing shortest driving order via OSRM …")
+    route, km = optimise(postcodes)
+
+    print("\nBest order:")
+    for i, pc in enumerate(route, 1):
+        print(f"{i}. {pc}")
+    print(f"\nTotal driving distance: {km:.1f} km")
+
+    # Save to CSV for Google-My-Maps import
+    with open("optimised_route.csv", "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["Stop", "Postcode"])
+        for i, pc in enumerate(route, 1):
+            writer.writerow([i, pc])
+    print("\nSaved → optimised_route.csv")
+
+if __name__ == "__main__":
+    main()
